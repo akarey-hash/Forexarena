@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forex Arena | Forex trading guides, pay with M-Pesa</title>
+<meta name="description" content="Forex trading PDF guides. Pay with M-Pesa and download instantly.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="demo" id="demo" hidden>Demo mode: no money is charged</div>
+<header><div class="wrap"><span class="logo">Forex <b>Arena</b></span><a href="#guides">Guides</a></div></header>
+<main>
+  <section class="wrap hero">
+    <h1>Step into the arena <em>prepared.</em></h1>
+    <p class="muted">Forex trading guides in PDF. Pay with M-Pesa and download straight to your phone.</p>
+    <div class="candles" id="candles" aria-hidden="true"></div>
+  </section>
+  <section class="wrap" id="guides">
+    <h2>Guides</h2>
+    <div class="grid" id="list"></div>
+  </section>
+  <section class="wrap steps">
+    <div><h3>1. Pick a guide</h3><p class="muted">Choose the PDF you want and enter your Safaricom number.</p></div>
+    <div><h3>2. <span id="step2">Enter your PIN</span></h3><p class="muted" id="step2text">An M-Pesa prompt appears on your phone. Confirm the amount.</p></div>
+    <div><h3>3. Download</h3><p class="muted" id="step3text">The download button appears once payment is confirmed. The link lasts 7 days.</p></div>
+  </section>
+</main>
+<footer><div class="wrap muted">
+  <p><b>Risk warning:</b> Forex trading carries a high risk of losing money. Our guides are for education only and are not financial advice. No profit is guaranteed.</p>
+  <p id="support"></p>
+</div></footer>
+
+<dialog id="pay">
+  <h3 id="ptitle"></h3>
+  <div class="price" id="pprice"></div>
+  <form id="form">
+    <div id="how" hidden>
+      <p>1. On M-Pesa, choose <b>Send Money</b> and send <b id="amt"></b> to <b id="num"></b> <span id="who"></span></p>
+      <p>2. Enter your number and the code from the M-Pesa message.</p>
+    </div>
+    <label for="phone">M-Pesa phone number</label>
+    <input id="phone" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" required>
+    <div id="codebox" hidden>
+      <label for="code">M-Pesa transaction code</label>
+      <input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="10 letters and numbers">
+    </div>
+    <div class="actions"><button id="go">Pay with M-Pesa</button></div>
+  </form>
+  <p class="msg" id="msg" role="status"></p>
+  <a class="btn" id="dl" hidden>Download PDF</a>
+  <div class="actions"><button type="button" class="ghost" id="close">Close</button></div>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+const money = (n) => 'KSh ' + Number(n).toLocaleString('en-KE');
+let current, timer, cfg = {};
+
+[30,44,36,52,40,58,50,34,46,62,55,68,48,60,70,56,66,52,64,70,58,68,60,70].forEach((h, i) => {
+  const c = el('i'); c.style.height = h + 'px'; if ([2,4,6,7,10,12,15,17,20,22].includes(i)) c.className = 'down'; $('candles').append(c);
+});
+
+function say(text, error) { $('msg').textContent = text; $('msg').className = 'msg' + (error ? ' error' : ''); }
+
+function open(p) {
+  clearTimeout(timer); current = p;
+  $('ptitle').textContent = p.title; $('pprice').textContent = money(p.price);
+  $('form').hidden = false; $('go').disabled = false; $('dl').hidden = true; say('');
+  $('form').reset(); $('amt').textContent = money(p.price);
+  $('pay').showModal();
+}
+
+function finished(order) {
+  $('form').hidden = true; $('dl').hidden = false; $('dl').href = order.download;
+  say('Payment received. Download your guide below.');
+}
+
+async function watch(id, tries = 0) {
+  let order;
+  try { order = await (await fetch('/api/orders/' + id)).json(); } catch { order = {}; }
+  if (order.status === 'paid') {
+    if (!$('pay').open) $('pay').showModal();
+    return finished(order);
+  }
+  if (order.status === 'failed') {
+    localStorage.removeItem('fa-order'); $('go').disabled = false;
+    return say((order.reason || 'Payment not completed') + '. You can try again.', true);
+  }
+  if (cfg.manual) {
+    $('form').hidden = true;
+    say('Code received. We are checking your payment. Keep this page open or come back later on this phone.');
+    timer = setTimeout(() => watch(id), 15000);
+    return;
+  }
+  if (tries > 45) { $('go').disabled = false; return say('Still waiting. If you paid, reload this page in a minute. Do not pay twice.', true); }
+  timer = setTimeout(() => watch(id, tries + 1), 3000);
+}
+
+$('form').onsubmit = async (e) => {
+  e.preventDefault(); $('go').disabled = true; say(cfg.manual ? 'Submitting...' : 'Sending the M-Pesa prompt...');
+  try {
+    const res = await fetch('/api/pay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ productId: current.id, phone: $('phone').value, code: $('code').value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    try { localStorage.setItem('fa-order', data.orderId); } catch {}
+    if (!cfg.manual) say('Check your phone and enter your M-Pesa PIN.');
+    watch(data.orderId);
+  } catch (err) { $('go').disabled = false; say(err.message || 'Something went wrong. Try again.', true); }
+};
+$('close').onclick = () => $('pay').close();
+
+(async () => {
+  cfg = await (await fetch('/api/config')).json();
+  if (cfg.manual) {
+    $('how').hidden = $('codebox').hidden = false; $('code').required = true;
+    $('num').textContent = cfg.payNumber; $('who').textContent = cfg.payName ? '(' + cfg.payName + ')' : '';
+    $('go').textContent = 'I have paid';
+    $('step2').textContent = 'Send the money';
+    $('step2text').textContent = 'Send the amount by M-Pesa to the number shown, then enter the transaction code.';
+    $('step3text').textContent = 'We check the payment, then the download button appears. The link lasts 7 days.';
+  }
+  $('demo').hidden = !cfg.demo;
+  if (cfg.whatsapp) {
+    const a = el('a', 'Need help? WhatsApp us'); a.href = 'https://wa.me/' + cfg.whatsapp.replace(/\D/g, ''); $('support').append(a);
+  }
+  const products = await (await fetch('/api/products')).json();
+  if (!products.length) $('list').append(el('p', 'New guides are coming soon.', 'muted'));
+  for (const p of products) {
+    const card = el('article', '', 'card'), btn = el('button', 'Buy now');
+    btn.onclick = () => open(p);
+    card.append(el('h3', p.title), el('p', p.description, 'muted'), el('div', money(p.price), 'price'), btn);
+    $('list').append(card);
+  }
+  // Bring back the download button for someone who reloaded after paying.
+  let saved; try { saved = localStorage.getItem('fa-order'); } catch {}
+  if (saved) {
+    const o = await (await fetch('/api/orders/' + saved)).json();
+    if (o.status === 'pending' && cfg.manual) {
+      const b = el('button', 'Check my payment');
+      b.onclick = () => { clearTimeout(timer); $('ptitle').textContent = 'Your order'; $('pprice').textContent = ''; $('dl').hidden = true; $('pay').showModal(); watch(saved); };
+      $('guides').prepend(b);
+    }
+    if (o.status === 'paid') {
+      const a = el('a', 'Download your last purchase', 'btn'); a.href = o.download; $('guides').prepend(a);
+    }
+  }
+})();
+</script>
+</body>
+</html>

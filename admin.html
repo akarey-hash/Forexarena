@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Forex Arena admin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap"><span class="logo">Forex <b>Arena</b> admin</span><a href="/">View shop</a></div></header>
+<main class="wrap">
+  <form id="login" style="max-width:380px;margin:40px 0">
+    <label for="pw">Admin password</label><input id="pw" type="password" required>
+    <div class="actions"><button>Sign in</button></div>
+  </form>
+  <p class="msg" id="msg" role="status"></p>
+  <div id="panel" hidden>
+    <h2>Attach a PDF</h2>
+    <form id="add" class="card" style="max-width:520px">
+      <div><label for="pdf">PDF file (up to 25 MB)</label><input id="pdf" name="pdf" type="file" accept="application/pdf" required></div>
+      <div><label for="title">Title</label><input id="title" name="title" maxlength="100" required></div>
+      <div><label for="description">Short description</label><textarea id="description" name="description" rows="3" maxlength="500"></textarea></div>
+      <div><label for="price">Price (KSh)</label><input id="price" name="price" type="number" min="1" step="1" required></div>
+      <button>Publish</button>
+    </form>
+    <h2>On sale</h2><div class="scroll"><table id="products"></table></div>
+    <h2>Orders</h2><button class="ghost" type="button" onclick="load().catch((e) => say(e.message, true))">Refresh</button><div class="scroll"><table id="orders"></table></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let password = '';
+const say = (t, err) => { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' error' : ''); };
+
+async function api(url, options = {}) {
+  const res = await fetch(url, { ...options, headers: { 'x-admin-password': password } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+function row(table, values, label, action) {
+  const tr = table.insertRow();
+  values.forEach((v) => (tr.insertCell().textContent = v));
+  const cell = tr.insertCell();
+  if (label) {
+    const b = document.createElement('button'); b.className = 'ghost'; b.textContent = label;
+    b.onclick = () => action().catch((e) => say(e.message, true)); cell.append(b);
+  }
+}
+async function load() {
+  const d = await api('/api/admin/data');
+  $('login').hidden = true; $('panel').hidden = false;
+  $('products').replaceChildren(); $('orders').replaceChildren();
+  for (const p of d.products) row($('products'), [p.title, 'KSh ' + p.price], 'Remove', async () => {
+    if (!confirm('Remove "' + p.title + '" from the shop?')) return;
+    await api('/api/admin/products/' + p.id, { method: 'DELETE' }); await load();
+  });
+  for (const o of d.orders) row($('orders'),
+    [new Date(o.createdAt).toLocaleString(), o.phone, o.title, 'KSh ' + o.amount, o.status, o.receipt || ''],
+    o.status === 'paid' ? 'New link' : 'Approve', async () => {
+      if (!confirm('Check your M-Pesa messages first: code ' + (o.receipt || 'n/a') + ', amount KSh ' + o.amount + '. Has this money arrived?')) return;
+      const r = await api('/api/admin/orders/' + o.id + '/unlock', { method: 'POST' });
+      prompt('Approved. The buyer can also use this link:', location.origin + r.link); await load();
+    });
+  d.orders.forEach((o, i) => {
+    if (o.status !== 'pending') return;
+    const b = document.createElement('button'); b.className = 'ghost'; b.textContent = 'Reject';
+    b.onclick = async () => {
+      if (!confirm('Reject this order?')) return;
+      await api('/api/admin/orders/' + o.id + '/reject', { method: 'POST' }); await load();
+    };
+    $('orders').rows[i].lastChild.append(' ', b);
+  });
+}
+$('login').onsubmit = (e) => { e.preventDefault(); password = $('pw').value; say(''); load().catch((x) => say(x.message, true)); };
+$('add').onsubmit = async (e) => {
+  e.preventDefault(); say('Uploading...');
+  try { await api('/api/admin/products', { method: 'POST', body: new FormData($('add')) }); $('add').reset(); await load(); say('Published. It is now on the shop page.'); }
+  catch (x) { say(x.message, true); }
+};
+</script>
+</body>
+</html>
